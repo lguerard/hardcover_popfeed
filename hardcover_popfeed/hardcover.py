@@ -275,7 +275,13 @@ def _pick_isbns(
     3. Any edition with an ISBN-13.
     4. Any edition with an ISBN-10 (converted to ISBN-13).
 
-    The user's specific edition is considered before the book's edition list.
+    The user's specific edition is preferred in passes 1-2 (it wins whenever
+    it actually matches a preferred language). In passes 3-4 it is checked
+    *last* instead: at that point no language match was found anywhere, and
+    the user's individually-tracked edition is more likely to be a
+    mistagged/mismatched entry (e.g. a translation added to their shelf by
+    mistake) than the book's canonical edition list, so the broader catalog
+    is preferred as the fallback identity.
 
     Parameters:
         user_edition (dict | None): The user's specific edition data.
@@ -284,23 +290,21 @@ def _pick_isbns(
     Returns:
         tuple[str | None, str | None]: ``(isbn_10, isbn_13)`` to use.
     """
-    candidates: list[dict] = []
-    if user_edition:
-        candidates.append(user_edition)
-    candidates.extend(book_editions)
+    user_first: list[dict] = ([user_edition] if user_edition else []) + book_editions
+    user_last: list[dict] = book_editions + ([user_edition] if user_edition else [])
 
     def _is_preferred(edition: dict) -> bool:
         lang = _edition_language(edition)
         return lang in _PREFERRED_LANGUAGES if lang else False
 
     # Pass 1: preferred language + ISBN-13
-    for ed in candidates:
+    for ed in user_first:
         if _is_preferred(ed) and ed.get("isbn_13"):
             isbn13 = ed["isbn_13"]
             return ed.get("isbn_10") or None, isbn13
 
     # Pass 2: preferred language + ISBN-10 (convert to ISBN-13)
-    for ed in candidates:
+    for ed in user_first:
         if _is_preferred(ed) and ed.get("isbn_10"):
             isbn10 = ed["isbn_10"]
             isbn13 = _isbn10_to_isbn13(isbn10)
@@ -309,12 +313,12 @@ def _pick_isbns(
                 return isbn10, isbn13
 
     # Pass 3: any edition with ISBN-13
-    for ed in candidates:
+    for ed in user_last:
         if ed.get("isbn_13"):
             return ed.get("isbn_10") or None, ed["isbn_13"]
 
     # Pass 4: any edition with ISBN-10 (convert to ISBN-13)
-    for ed in candidates:
+    for ed in user_last:
         if ed.get("isbn_10"):
             isbn10 = ed["isbn_10"]
             isbn13 = _isbn10_to_isbn13(isbn10)
