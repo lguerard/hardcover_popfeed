@@ -8,6 +8,13 @@ body = """
 - {% if commit.scope %}**{{ commit.scope }}**: {% endif %}{{ commit.message | split(pat="\n") | first }}
 {% endfor %}
 {% endfor %}\
+{% if github.contributors | length > 0 %}
+### 👥 Contributors
+
+{% for contributor in github.contributors | sort(attribute="username") %}\
+* @{{ contributor.username }}
+{% endfor %}
+{% endif %}\
 """
 trim = true
 footer = ""
@@ -21,6 +28,11 @@ commit_preprocessors = [
   { pattern = "(\\w+(?:\\([^)]*\\))?!?:\\s+)[^\\w\\s]+\\s*", replace = "$1" },
 ]
 commit_parsers = [
+  # Merge commits are noise in a changelog — the merged commits are already listed.
+  # Anchored to the message start so a commit that merely mentions "merge dev
+  # ... main" in its own text isn't swept up too.
+  { message = "^Merge ", skip = true },
+  { message = "(?i)^chore:\\s*merge dev.*main", skip = true },
   { message = "^feat", group = "✨ Features" },
   { message = "^fix", group = "🐛 Bug Fixes" },
   { message = "^perf", group = "⚡ Performance" },
@@ -39,3 +51,7 @@ commit_parsers = [
 filter_commits = true
 tag_pattern = "hardcover_popfeed-[0-9].*"
 sort_commits = "oldest"
+
+[remote.github]
+owner = "lguerard"
+repo = "hardcover_popfeed"
