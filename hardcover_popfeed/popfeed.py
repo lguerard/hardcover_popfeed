@@ -1,7 +1,6 @@
 """Popfeed-specific operations built on top of the AT Protocol client."""
 
 import logging
-import re
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -30,26 +29,25 @@ _LIST_NAMES: dict[str, str] = {
 }
 
 
-def _book_id_key(identifiers: PopfeedIdentifiers) -> str:
+def _book_id_key(book: HardcoverBook) -> str:
     """Return a stable, rkey-safe identity segment for a book.
 
-    Priority isbn13 > isbn10 > other (``hardcover:<id>``).  The value is
-    stripped to alphanumerics so the resulting record key matches the AT
-    Protocol rkey grammar.
+    Keyed on Hardcover's own book id, not on ISBN. The ISBN written into a
+    record's ``identifiers`` field is picked by ``_pick_isbns`` and can point
+    to a different edition on a later run (a new edition gets catalogued, or
+    the user's own tracked edition turns out to be a mistagged translation);
+    if that value were also used as our record identity, the record would
+    fork into a second, orphaned copy instead of being updated in place.
+    ``book_id`` never changes for a given book, so it keeps one Popfeed
+    record per book across edition churn.
 
     Parameters:
-        identifiers (PopfeedIdentifiers): The book identifiers.
+        book (HardcoverBook): Source book record.
 
     Returns:
-        str: An identity segment such as ``"isbn13.9780985545505"`` or
-            ``"hc.2114801"``.
+        str: An identity segment such as ``"bk.2114801"``.
     """
-    if identifiers.isbn13:
-        return f"isbn13.{re.sub(r'[^0-9Xx]', '', identifiers.isbn13)}"
-    if identifiers.isbn10:
-        return f"isbn10.{re.sub(r'[^0-9Xx]', '', identifiers.isbn10)}"
-    other = identifiers.other or ""
-    return f"hc.{re.sub(r'[^0-9A-Za-z]', '', other)}"
+    return f"bk.{book.book_id}"
 
 
 def _status_rkey(id_key: str) -> str:
@@ -364,15 +362,25 @@ class PopfeedClient:
         return uri
 
     def purge_legacy_book_records(self) -> None:
-        """Delete book listItems written with non-deterministic (random TID) rkeys.
+        """Delete book listItems that no longer match the current rkey scheme.
 
-        Older versions created each book listItem with createRecord, producing a
-        random rkey.  The plugin now writes deterministic, dotted rkeys
-        (``b.s.…`` / ``b.r.…``), so any book listItem whose rkey contains no dot
-        is a legacy duplicate and is removed.  The scan is scoped to
-        ``creativeWorkType == "book"`` so records owned by other Popfeed sources
-        sharing the same repo (e.g. Jellyfin movies and episodes) are never
-        touched, even though they also use random TID rkeys.
+        Two generations of legacy rkey are cleaned up here:
+
+        1. Fully random TIDs from older versions that used createRecord
+           (contain no dot at all).
+        2. Deterministic but ISBN/hardcover-id-keyed rkeys
+           (``b.s.isbn13.…`` / ``b.r.hc.hardcover…``) from before identity
+           moved to Hardcover's stable ``book_id`` (see ``_book_id_key``).
+           Keying on ISBN forked a book into a second, orphaned record
+           whenever ``_pick_isbns`` picked a different edition on a later
+           run; those orphans are cleared out here once the current run has
+           written the book_id-keyed replacement.
+
+        Any rkey not matching the current ``b.s.bk.…`` / ``b.r.bk.…`` scheme
+        falls into one of these buckets and is removed. The scan is scoped to
+        ``creativeWorkType == "book"`` so records owned by other Popfeed
+        sources sharing the same repo (e.g. Jellyfin movies and episodes) are
+        never touched, even though some of them also use random TID rkeys.
         """
         did = self._atproto.session.did
         removed = 0
@@ -381,7 +389,7 @@ class PopfeedClient:
             if value.get("creativeWorkType") != "book":
                 continue
             rkey = record["uri"].split("/")[-1]
-            if "." in rkey:
+            if rkey.startswith(("b.s.bk.", "b.r.bk.")):
                 continue
             if not self._dry_run:
                 self._atproto.delete_record(did, _COLLECTION_LIST_ITEM, rkey)
@@ -429,7 +437,7 @@ class PopfeedClient:
 
         list_uri = list_uris[list_type]
         identifiers = _build_identifiers(book)
-        id_key = _book_id_key(identifiers)
+        id_key = _book_id_key(book)
         status_rkey = _status_rkey(id_key)
         now = _now_iso()
         desired_record = _build_list_item_record(
