@@ -200,8 +200,36 @@ class HardcoverClient:
                 )
             )
 
-        logger.info("Fetched %d books from Hardcover", len(books))
-        return books
+        deduped = _dedupe_by_book(books)
+        logger.info("Fetched %d books from Hardcover", len(deduped))
+        return deduped
+
+
+def _dedupe_by_book(books: list[HardcoverBook]) -> list[HardcoverBook]:
+    """Collapse multiple user_book rows for the same book to the latest one.
+
+    Hardcover can hold more than one user_book entry for a single book (e.g.
+    one per tracked edition, or a stale row left behind after a re-read).
+    Without this, both rows sync independently and, if they share an ISBN,
+    silently race for the same Popfeed record on every run — which book
+    "wins" then depends on the API's return order rather than which status
+    is actually current. Keeping the entry with the newest ``updated_at``
+    reflects the user's most recent action, whatever it was.
+
+    Parameters:
+        books (list[HardcoverBook]): Raw per-user_book entries, possibly
+            with duplicate ``book_id`` values.
+
+    Returns:
+        list[HardcoverBook]: One entry per book.
+    """
+    best: dict[int | str, HardcoverBook] = {}
+    for book in books:
+        key: int | str = book.book_id or f"user_book:{book.user_book_id}"
+        current = best.get(key)
+        if current is None or (book.updated_at or "") > (current.updated_at or ""):
+            best[key] = book
+    return list(best.values())
 
 
 def _edition_language(edition: dict) -> str | None:
