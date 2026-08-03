@@ -121,20 +121,28 @@ def _to_datetime_iso(value: Optional[str], fallback: str) -> str:
 
 
 def _is_book_complete(book: HardcoverBook) -> bool:
-    """Return True when progress_pages reaches the total page count.
+    """Return True when the latest read session indicates the book is done.
 
     Used to promote a currently-reading book to read when Hardcover has not
-    yet updated status_id to 3 despite the user reaching the last page.
+    yet updated status_id to 3 despite the user finishing it. ``finished_at``
+    is the authoritative signal — it is set whenever a read session is marked
+    done, including audiobook editions where ``progress_pages`` is never
+    populated. The page-count comparison is kept as a fallback for editions
+    that track progress but haven't set ``finished_at`` yet.
 
     Parameters:
         book (HardcoverBook): Source book record.
 
     Returns:
-        bool: True if progress_pages >= pages and both are known.
+        bool: True if the latest read session is finished, or progress_pages
+            has reached the total page count.
     """
+    if book.latest_read is None:
+        return False
+    if book.latest_read.finished_at:
+        return True
     return (
-        book.latest_read is not None
-        and book.latest_read.progress_pages is not None
+        book.latest_read.progress_pages is not None
         and book.pages is not None
         and book.pages > 0
         and book.latest_read.progress_pages >= book.pages
