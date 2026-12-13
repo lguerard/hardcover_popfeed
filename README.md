@@ -62,3 +62,7 @@ hardcover-popfeed --env-file /path/to/.env
 | Read (3)         | finished       |
 | Paused (4)       | in_progress    |
 | Abandoned (5)    | abandoned      |
+
+## License
+
+[MIT](LICENSE)
